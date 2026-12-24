@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cq-login"
+version = "0.1.0"
+description = "Turns a text into a CQ login code on your own machine."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = ["wasmtime>=40"]
+
+[project.urls]
+Source = "https://github.com/4gentsInc/cq-login"
+
+[tool.setuptools]
+package-dir = { "" = "python" }
+packages = ["cq_login"]
+
+[tool.setuptools.package-data]
+cq_login = ["cq_login.wasm", "model.cqm"]
