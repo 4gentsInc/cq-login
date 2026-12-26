@@ -53,9 +53,29 @@ jobs:
       - name: Publish the tested files
         env:
           GH_TOKEN: ${{ github.token }}
+        working-directory: dist
+        shell: bash
         run: |
-          cd dist
           sha256sum --check SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
-            cq_login.wasm model.cqm SHA256SUMS
+          files=(cq_login.wasm model.cqm SHA256SUMS)
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # A release created in the GitHub UI can already exist when this tag job starts.
+            existing=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" \
+              --jq '.assets[] | [.name, (.digest // "unknown")] | @tsv')
+            missing=()
+            for file in "${files[@]}"; do
+              published=$(printf '%s\n' "$existing" | awk -F '\t' -v name="$file" '$1 == name {print $2}')
+              if [[ -z "$published" ]]; then
+                missing+=("$file")
+              elif [[ "$published" != "sha256:$(sha256sum "$file" | cut -d' ' -f1)" ]]; then
+                echo "Existing asset has a different or unavailable checksum: $file" >&2
+                exit 1
+              fi
+            done
+            if (( ${#missing[@]} > 0 )); then
+              gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${missing[@]}"
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${files[@]}"
+          fi
