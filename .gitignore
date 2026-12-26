@@ -2,6 +2,3 @@ __pycache__/
 /build/
 /dist/
 /core/target/
-/python/*.egg-info/
-/python/cq_login/cq_login.wasm
-/python/cq_login/model.cqm

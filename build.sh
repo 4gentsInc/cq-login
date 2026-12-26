@@ -1,9 +1,9 @@
 #!/bin/sh
-# Builds the WASM core, the model file and the wheel. Needs Rust with wasm32-unknown-unknown, and Python with
-# numpy and build. The first run downloads the pinned model weights (470 MB) into build/source.
+# Builds the release files. The model converter needs Python and NumPy and downloads pinned weights into build/source.
 set -eu
 cd "$(dirname "$0")"
+mkdir -p dist
 (cd core && cargo build --release --locked --target wasm32-unknown-unknown)
-cp core/target/wasm32-unknown-unknown/release/cq_login_core.wasm python/cq_login/cq_login.wasm
-python3 tools/build_model.py build/source python/cq_login/model.cqm
-python3 -m build --wheel --outdir dist .
+cp core/target/wasm32-unknown-unknown/release/cq_login_core.wasm dist/cq_login.wasm
+python3 tools/build_model.py build/source dist/model.cqm
+(cd dist && sha256sum cq_login.wasm model.cqm > SHA256SUMS)
