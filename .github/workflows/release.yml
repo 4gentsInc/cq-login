@@ -17,31 +17,65 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install numpy wasmtime build
-      - name: The tag names the packaged version
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: python -m pip install numpy
+      - name: The tag names the core version
         if: github.ref_type == 'tag'
-        run: python -c "import os, tomllib; assert 'v' + tomllib.load(open('pyproject.toml', 'rb'))['project']['version'] == os.environ['GITHUB_REF_NAME']"
+        run: |
+          version=$(awk -F'"' '/^version = / { print $2; exit }' core/Cargo.toml)
+          test "$GITHUB_REF_NAME" = "v$version"
       - run: ./build.sh
       - run: (cd core && cargo test --locked)
-      - run: python -m unittest discover tests
-      - run: sha256sum dist/* python/cq_login/cq_login.wasm python/cq_login/model.cqm
+      - run: node --test tests/login.test.mjs
+      - run: (cd dist && sha256sum --check SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: wheel
-          path: dist/*.whl
+          name: cq-login-assets
+          path: |
+            dist/cq_login.wasm
+            dist/model.cqm
+            dist/SHA256SUMS
           if-no-files-found: error
 
-  # PyPI trusts this workflow in the `pypi` environment, so no token is stored.
   publish:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-latest
-    environment: pypi
     permissions:
-      id-token: write
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: wheel
+          name: cq-login-assets
           path: dist
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - name: Publish the tested files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: dist
+        shell: bash
+        run: |
+          sha256sum --check SHA256SUMS
+          files=(cq_login.wasm model.cqm SHA256SUMS)
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # A release created in the GitHub UI can already exist when this tag job starts.
+            existing=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" \
+              --jq '.assets[] | [.name, (.digest // "unknown")] | @tsv')
+            missing=()
+            for file in "${files[@]}"; do
+              published=$(printf '%s\n' "$existing" | awk -F '\t' -v name="$file" '$1 == name {print $2}')
+              if [[ -z "$published" ]]; then
+                missing+=("$file")
+              elif [[ "$published" != "sha256:$(sha256sum "$file" | cut -d' ' -f1)" ]]; then
+                echo "Existing asset has a different or unavailable checksum: $file" >&2
+                exit 1
+              fi
+            done
+            if (( ${#missing[@]} > 0 )); then
+              gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${missing[@]}"
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${files[@]}"
+          fi
